@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Netflix – Checkout</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; background: #141414; min-height: 100vh; color: #fff; }
+
+  .topbar { background: #000; padding: 12px 20px; display: flex; align-items: center; }
+  .topbar .logo { height: 28px; }
+  .topbar .checkout-label { color: #999; font-size: 18px; font-weight: 400; margin-left: auto; }
+
+  .container { max-width: 640px; margin: 24px auto; padding: 0 16px; }
+
+  .card { background: #1f1f1f; border: 1px solid #333; border-radius: 8px; padding: 20px; margin-bottom: 16px; }
+  .card h2 { font-size: 18px; color: #fff; margin-bottom: 16px; border-bottom: 1px solid #333; padding-bottom: 12px; }
+
+  .product { display: flex; gap: 16px; align-items: flex-start; }
+  .product-img { width: 80px; height: 80px; background: #e50914; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 32px; flex-shrink: 0; color: #fff; font-weight: 700; }
+  .product-info { flex: 1; }
+  .product-title { font-size: 16px; color: #fff; font-weight: 600; line-height: 1.4; }
+  .product-sub { font-size: 13px; color: #999; margin-top: 4px; }
+  .product-price { font-size: 20px; font-weight: 700; color: #fff; margin-top: 8px; }
+  .product-features { list-style: none; margin-top: 8px; }
+  .product-features li { font-size: 12px; color: #999; padding: 2px 0; }
+  .product-features li::before { content: "\2713  "; color: #e50914; }
+
+  .summary { display: flex; flex-direction: column; gap: 8px; }
+  .summary-row { display: flex; justify-content: space-between; font-size: 14px; color: #ccc; }
+  .summary-row.total { font-size: 18px; font-weight: 700; border-top: 1px solid #333; padding-top: 12px; margin-top: 4px; color: #fff; }
+
+  .vest-badge { display: inline-flex; align-items: center; gap: 6px; background: rgba(229,9,20,0.1); border: 1px solid rgba(229,9,20,0.3); border-radius: 6px; padding: 4px 10px; font-size: 12px; color: #e50914; font-weight: 600; margin-top: 12px; }
+
+  .pay-section { text-align: center; }
+  .pay-btn { width: 100%; padding: 14px; background: #e50914; border: none; border-radius: 8px; font-size: 16px; font-weight: 600; color: #fff; cursor: pointer; transition: background 0.15s; }
+  .pay-btn:hover { background: #f40612; }
+  .pay-btn:disabled { background: #333; color: #666; cursor: not-allowed; }
+
+  .pay-note { font-size: 12px; color: #666; margin-top: 8px; }
+
+  .error-text { color: #e50914; font-size: 13px; margin-top: 8px; }
+
+  /* Result overlay */
+  .overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.8); z-index: 100; align-items: center; justify-content: center; }
+  .overlay.show { display: flex; }
+  .result-card { background: #1f1f1f; border-radius: 12px; padding: 32px; max-width: 400px; width: 90%; text-align: center; border: 1px solid #333; }
+  .result-card .check { width: 56px; height: 56px; border-radius: 28px; background: #e50914; display: flex; align-items: center; justify-content: center; margin: 0 auto 16px; }
+  .result-card .check svg { width: 28px; height: 28px; }
+  .result-card h3 { font-size: 20px; color: #fff; margin-bottom: 4px; }
+  .result-card .sub { font-size: 14px; color: #999; margin-bottom: 16px; }
+  .result-card .cashback { background: rgba(229,9,20,0.1); border: 1px solid rgba(229,9,20,0.3); border-radius: 8px; padding: 12px; margin-bottom: 16px; }
+  .result-card .cashback .label { font-size: 12px; color: #e50914; font-weight: 600; }
+  .result-card .cashback .amount { font-size: 18px; color: #e50914; font-weight: 700; }
+  .result-card .clo-note { font-size: 11px; color: #666; margin-top: 6px; }
+  .result-card .done-btn { padding: 10px 32px; background: #e50914; border: none; border-radius: 8px; font-size: 14px; font-weight: 600; color: #fff; cursor: pointer; }
+
+  .spinner { display: inline-block; width: 18px; height: 18px; border: 2px solid #666; border-top-color: transparent; border-radius: 50%; animation: spin 0.6s linear infinite; vertical-align: middle; margin-right: 8px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <img class="logo" src="https://upload.wikimedia.org/wikipedia/commons/0/08/Netflix_2015_logo.svg" alt="Netflix" height="28">
+  <span class="checkout-label">Checkout</span>
+</div>
+
+<div class="container">
+
+  <!-- Product -->
+  <div class="card">
+    <h2>Your plan</h2>
+    <div class="product">
+      <div class="product-img">N</div>
+      <div class="product-info">
+        <div class="product-title">Netflix Premium</div>
+        <div class="product-sub">Monthly subscription</div>
+        <div class="product-price" id="item-price">$22.99</div>
+        <ul class="product-features">
+          <li>4K Ultra HD + HDR</li>
+          <li>Watch on 4 devices at once</li>
+          <li>Download on 6 devices</li>
+          <li>Netflix spatial audio</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- Order summary -->
+  <div class="card">
+    <h2>Order summary</h2>
+    <div class="summary">
+      <div class="summary-row"><span>Netflix Premium (monthly):</span><span id="subtotal">$22.99</span></div>
+      <div class="summary-row"><span>Tax:</span><span>$0.00</span></div>
+      <div class="summary-row total"><span>Total:</span><span id="total">$22.99</span></div>
+    </div>
+    <div class="vest-badge">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#e50914" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+      Paying with Aura Card
+    </div>
+  </div>
+
+  <!-- Pay button -->
+  <div class="card pay-section">
+    <button class="pay-btn" id="pay-btn" onclick="handlePay()">Subscribe now</button>
+    <div class="pay-note">By subscribing, you agree to Netflix's Terms of Use.</div>
+    <div class="error-text" id="error" style="display:none;"></div>
+  </div>
+
+</div>
+
+<!-- Success overlay -->
+<div class="overlay" id="overlay">
+  <div class="result-card">
+    <div class="check">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>
+    </div>
+    <h3>You're all set!</h3>
+    <div class="sub" id="result-sub"></div>
+    <div class="cashback" id="result-cashback" style="display:none;">
+      <div class="label">STOCK CASHBACK</div>
+      <div class="amount" id="cashback-text"></div>
+      <div class="clo-note" id="clo-note" style="display:none;"></div>
+    </div>
+    <button class="done-btn" onclick="resetPage()">Done</button>
+  </div>
+</div>
+
+<script>
+const PRICE = 22.99;
+const API = window.location.origin;
+
+const params = new URLSearchParams(window.location.search);
+const userId = params.get('user');
+
+async function handlePay() {
+  const btn = document.getElementById('pay-btn');
+  const errEl = document.getElementById('error');
+  errEl.style.display = 'none';
+
+  if (!userId) {
+    errEl.textContent = 'Missing user ID. Open as netflix-checkout.html?user=YOUR_USER_ID';
+    errEl.style.display = 'block';
+    return;
+  }
+
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span>Processing...';
+
+  try {
+    const res = await fetch(API + '/api/demo/simulate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ merchant: 'Netflix', amount: PRICE, userId }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Payment failed');
+
+    document.getElementById('result-sub').textContent =
+      '$' + PRICE.toFixed(2) + ' charged to your Aura Card';
+
+    if (data.cashback) {
+      document.getElementById('result-cashback').style.display = 'block';
+      document.getElementById('cashback-text').textContent =
+        '+' + data.cashback.amount.toFixed(4) + ' ' + data.cashback.token +
+        ' ($' + data.cashback.valueUsd.toFixed(2) + ')';
+
+      // Show CLO note if 100% cashback
+      if (data.cashback.valueUsd >= PRICE * 0.99) {
+        const cloNote = document.getElementById('clo-note');
+        cloNote.textContent = '100% cashback — verified NFLX shareholder via xPerx';
+        cloNote.style.display = 'block';
+      }
+    }
+
+    document.getElementById('overlay').classList.add('show');
+  } catch (e) {
+    errEl.textContent = e.message;
+    errEl.style.display = 'block';
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Subscribe now';
+  }
+}
+
+function resetPage() {
+  document.getElementById('overlay').classList.remove('show');
+  document.getElementById('result-cashback').style.display = 'none';
+  document.getElementById('clo-note').style.display = 'none';
+}
+</script>
+</body>
+</html>
