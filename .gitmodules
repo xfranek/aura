@@ -1,0 +1,6 @@
+[submodule "xperx/packages/blockchain/lib/eas-contracts"]
+	path = xperx/packages/blockchain/lib/eas-contracts
+	url = https://github.com/ethereum-attestation-service/eas-contracts
+[submodule "xperx/packages/blockchain/lib/openzeppelin-contracts"]
+	path = xperx/packages/blockchain/lib/openzeppelin-contracts
+	url = https://github.com/OpenZeppelin/openzeppelin-contracts
