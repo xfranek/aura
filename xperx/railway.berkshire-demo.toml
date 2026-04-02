@@ -1,0 +1,8 @@
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "packages/berkshire-demo/Dockerfile"
+watchPatterns = ["packages/berkshire-demo/**"]
+
+[deploy]
+healthcheckPath = "/"
+healthcheckTimeout = 60

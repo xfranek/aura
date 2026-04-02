@@ -1,0 +1,20 @@
+{
+  "name": "xperx-workspace",
+  "private": true,
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "docker compose up postgres redis -d && bun run dev:backend",
+    "dev:stop": "docker compose -f docker-compose.yml -f docker-compose.dev.yml down",
+    "dev:setup": "docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile setup up --build migrate seed",
+    "dev:fresh": "docker compose -f docker-compose.yml -f docker-compose.dev.yml down -v && docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile setup up --build migrate seed",
+    "dev:logs": "docker compose logs -f",
+    "demo": "./run-anvil-demo.sh",
+    "demo:e2e:berkshire": "bun run scripts/e2e-berkshire-demo.ts",
+    "dev:backend": "bun --cwd packages/backend run dev",
+    "dev:partner-demo": "bun --cwd packages/partner-demo run dev",
+    "test:sdk": "bun --cwd packages/xperx-partner-sdk test",
+    "test:partner-demo": "bun --cwd packages/partner-demo test"
+  }
+}

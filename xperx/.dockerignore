@@ -1,0 +1,17 @@
+**/node_modules
+**/dist
+**/out
+**/cache
+**/broadcast
+.git
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.docker.example
+packages/blockchain
+!packages/blockchain/package.json
+docs
+*.md
+!package.json
+**/*.log
+**/.DS_Store

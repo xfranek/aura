@@ -1,0 +1,26 @@
+**/node_modules/
+**/dist/
+**/.DS_Store
+*.log
+
+.env
+.env.local
+.env.*.local
+.env.deploy
+.env.ink-sepolia
+.env.docker
+.env.anvil
+
+**/out/
+packages/blockchain/cache/
+**/broadcast/
+.worktrees/
+
+# Research SDKs (not used in production)
+pipes-sdk/
+portal-mcp-server/
+packages/pipes-sdk/
+packages/portal-mcp-server/
+
+# Worktrees
+.worktrees/

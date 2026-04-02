@@ -1,0 +1,16 @@
+[profile.default]
+src = "src"
+out = "out"
+libs = ["lib"]
+solc = "0.8.28"
+optimizer = true
+optimizer_runs = 1000000
+remappings = [
+    "@ethereum-attestation-service/eas-contracts/=lib/eas-contracts/",
+    "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+]
+fs_permissions = [{ access = "read-write", path = "./" }]
+
+[rpc_endpoints]
+ink_sepolia = "https://rpc-gel-sepolia.inkonchain.com"
+local = "http://127.0.0.1:8545"

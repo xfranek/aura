@@ -1,0 +1,22 @@
+# Compiler files
+cache/
+out/
+
+# Foundry deps (install with forge install)
+lib/
+
+# Broadcast logs
+broadcast/
+
+# Docs
+docs/
+
+# Dotenv
+.env
+.env.deploy
+.env.ink-sepolia
+
+# Node
+node_modules/
+dist/
+pnpm-lock.yaml

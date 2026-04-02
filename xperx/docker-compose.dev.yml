@@ -1,0 +1,62 @@
+services:
+  # ── Setup (one-shot) ──────────────────────────
+  # Usage: docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile setup up migrate seed
+  migrate:
+    build:
+      context: .
+      dockerfile: packages/backend/Dockerfile
+    command: ["bun", "run", "db:migrate"]
+    env_file:
+      - .env.docker
+      - path: .env.anvil
+        required: false
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/xperx
+    depends_on:
+      postgres:
+        condition: service_healthy
+    profiles:
+      - setup
+
+  seed:
+    build:
+      context: .
+      dockerfile: packages/backend/Dockerfile
+    command: ["bun", "run", "db:seed"]
+    env_file:
+      - .env.docker
+      - path: .env.anvil
+        required: false
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/xperx
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    profiles:
+      - setup
+
+  # ── Partner Demo ───────────────────────────────
+  partner-demo:
+    build:
+      context: .
+      dockerfile: packages/partner-demo/Dockerfile
+    ports:
+      - "4000:4000"
+    env_file:
+      - .env.docker
+      - path: .env.anvil
+        required: false
+    environment:
+      XPERX_BACKEND_BASE_URL: http://backend:3000/v1
+      PARTNER_DEMO_PUBLIC_BASE_URL: http://localhost:4000
+    volumes:
+      - partner-demo-data:/app/packages/partner-demo/data
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  partner-demo-data:

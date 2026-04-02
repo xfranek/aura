@@ -1,0 +1,20 @@
+# Dev overrides — auto-merged by `docker compose up`
+# For production-like runs: docker compose -f docker-compose.yml up
+services:
+  backend:
+    command: ["bun", "run", "--hot", "src/index.ts"]
+    volumes:
+      - ./packages/backend/src:/app/packages/backend/src
+      - ./packages/xperx-partner-sdk/src:/app/packages/xperx-partner-sdk/src
+
+  watcher:
+    command: ["bun", "run", "--hot", "src/watcher.ts"]
+    volumes:
+      - ./packages/backend/src:/app/packages/backend/src
+      - ./packages/xperx-partner-sdk/src:/app/packages/xperx-partner-sdk/src
+
+  partner-demo:
+    command: ["bun", "run", "--hot", "src/index.ts"]
+    volumes:
+      - ./packages/partner-demo/src:/app/packages/partner-demo/src
+      - ./packages/xperx-partner-sdk/src:/app/packages/xperx-partner-sdk/src

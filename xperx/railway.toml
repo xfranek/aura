@@ -1,0 +1,20 @@
+# Shared Railway config for the monorepo.
+# Each service in the Railway dashboard should override:
+#   - backend:  dockerfilePath, startCommand (default), healthcheck
+#   - watcher:  dockerfilePath, startCommand override, no healthcheck
+
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "xperx/packages/backend/Dockerfile"
+watchPatterns = [
+  "xperx/packages/backend/**",
+  "xperx/packages/xperx-partner-sdk/**",
+  "xperx/package.json",
+  "xperx/bun.lock",
+]
+
+[deploy]
+healthcheckPath = "/health"
+healthcheckTimeout = 300
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 5

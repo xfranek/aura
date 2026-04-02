@@ -1,0 +1,1036 @@
+openapi: 3.0.3
+info:
+  title: xPerx API
+  version: 0.1.0
+  summary: Backend for xStock-based shareholder perks — claims, verification, and partner integration.
+  description: |
+    xPerx is a shareholder perks verification service for tokenized equities (xStocks).
+
+    It lets:
+      - Users authenticate via SIWE (Sign-In with Ethereum)
+      - Users browse the perk catalog and check eligibility
+      - Users claim perks (creates on-chain EAS attestation)
+      - Partners verify perk status via API
+      - Partners self-register and manage webhooks
+      - The system auto-invalidate perks when balances drop below threshold
+
+    Key concepts:
+      - Claims replace redemptions — each claim is backed by an EAS attestation
+      - Three-layer anti-gaming: holding period + instant revocation + live balance check
+      - Verification always performs a live on-chain balanceOf() check
+
+servers:
+  - url: https://api.xperx.example.com/v1
+    description: Production
+  - url: http://localhost:3000/v1
+    description: Local development
+
+tags:
+  - name: Auth
+    description: User wallet auth (SIWE) and partner API key auth
+  - name: Perks
+    description: Perk catalog, eligibility, and claims
+  - name: Verify
+    description: Attestation verification
+  - name: Partners
+    description: Partner self-registration, webhook config, and perk creation
+  - name: Internal
+    description: Internal endpoints for SQD pipe transfer events
+
+security: []
+
+paths:
+  # ─── Auth ────────────────────────────────────────
+
+  /auth/siwe:
+    post:
+      tags: [Auth]
+      summary: Sign-In with Ethereum
+      operationId: authSiwe
+      security: []
+      description: |
+        User signs a SIWE message, backend verifies the signature and returns a JWT.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SiweRequest"
+      responses:
+        "200":
+          description: Authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SiweResponse"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /auth/partner:
+    post:
+      tags: [Auth]
+      summary: Partner API key authentication
+      operationId: authPartner
+      security: []
+      description: |
+        Partner authenticates with their secret API key and receives a JWT.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PartnerAuthRequest"
+      responses:
+        "200":
+          description: Authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PartnerAuthResponse"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+
+  # ─── Perks ───────────────────────────────────────
+
+  /perks:
+    get:
+      tags: [Perks]
+      summary: List available perks
+      operationId: listPerks
+      security:
+        - BearerAuth: []
+        - PartnerAuth: []
+      parameters:
+        - in: query
+          name: chain
+          schema:
+            type: integer
+          description: Filter by chain ID
+        - in: query
+          name: tokenSymbol
+          schema:
+            type: string
+          description: Filter by token symbol (e.g. TSLAx)
+      responses:
+        "200":
+          description: Perk catalog
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PerkListResponse"
+
+  /perks/eligible:
+    get:
+      tags: [Perks]
+      summary: List user's eligible perks with live balance check
+      operationId: listEligiblePerks
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: query
+          name: walletAddress
+          required: true
+          schema:
+            type: string
+          description: Wallet address to check eligibility for
+        - in: query
+          name: chain
+          required: true
+          schema:
+            type: integer
+          description: Chain ID
+      responses:
+        "200":
+          description: Eligible perks with balance info
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EligiblePerkListResponse"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "502":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /perks/claim:
+    post:
+      tags: [Perks]
+      summary: Claim a perk (creates EAS attestation)
+      operationId: claimPerk
+      security:
+        - BearerAuth: []
+      description: |
+        Full claim flow:
+        1. Verify user has sufficient balance (fresh on-chain read)
+        2. Verify holding period (anti-gaming)
+        3. Check no active claim exists for this perk
+        4. Create EAS attestation (resolver double-checks balance on-chain)
+        5. Store claim record
+        6. Register wallet for transfer monitoring
+        7. Send webhook to partner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ClaimRequest"
+      responses:
+        "200":
+          description: Claim created with EAS attestation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClaimResponse"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+        "409":
+          description: Active claim already exists for this perk
+          $ref: "#/components/responses/ErrorResponse"
+        "422":
+          description: Insufficient balance or holding period not met
+          $ref: "#/components/responses/ErrorResponse"
+        "502":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /perks/claims:
+    get:
+      tags: [Perks]
+      summary: List user's claims
+      operationId: listClaims
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: query
+          name: status
+          schema:
+            $ref: "#/components/schemas/ClaimStatus"
+          description: Filter by claim status
+      responses:
+        "200":
+          description: User's claims
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClaimListResponse"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+
+  # ─── Verify ─────────────────────────────────────
+
+  /verify/{attestationUID}:
+    get:
+      tags: [Verify]
+      summary: Verify attestation with live balance check
+      operationId: verifyAttestation
+      security:
+        - PartnerAuth: []
+      description: |
+        Performs a LIVE balanceOf() check on-chain. Returns current validity
+        and balance. This is the core auto-invalidation mechanism —
+        if the user transferred tokens, this will reflect it immediately.
+      parameters:
+        - $ref: "#/components/parameters/AttestationUID"
+      responses:
+        "200":
+          description: Verification result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VerificationResult"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+        "502":
+          $ref: "#/components/responses/ErrorResponse"
+
+  # ─── Partners ───────────────────────────────────
+
+  /partners/register:
+    post:
+      tags: [Partners]
+      summary: Partner self-registration
+      operationId: registerPartner
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterPartnerRequest"
+      responses:
+        "201":
+          description: Partner registered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegisterPartnerResponse"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "409":
+          description: Partner email already registered
+          $ref: "#/components/responses/ErrorResponse"
+
+  /partners/perks:
+    post:
+      tags: [Partners]
+      summary: Partner creates a new perk
+      operationId: createPartnerPerk
+      security:
+        - PartnerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreatePartnerPerkRequest"
+      responses:
+        "201":
+          description: Perk created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreatePartnerPerkResponse"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /partners/webhooks:
+    post:
+      tags: [Partners]
+      summary: Register or update webhook endpoint
+      operationId: registerWebhook
+      security:
+        - PartnerAuth: []
+      description: |
+        Registers the partner webhook URL and returns the signing secret.
+
+        Outbound perk webhooks use a versioned envelope and these headers:
+          - X-XPerx-Webhook-Id
+          - X-XPerx-Webhook-Version
+          - X-XPerx-Timestamp
+          - X-XPerx-Signature
+
+        Signature format:
+          - `t=<unix_timestamp>,v1=<hex_hmac_sha256>`
+          - The signature is computed over `<timestamp>.<raw_body>`
+
+        Event types:
+          - `perk.activated`
+          - `perk.revoked`
+          - `perk.reactivated`
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterWebhookRequest"
+      responses:
+        "200":
+          description: Webhook registered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegisterWebhookResponse"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+
+  # ─── Internal ───────────────────────────────────
+
+  /internal/transfers:
+    post:
+      tags: [Internal]
+      summary: Receive transfer events from SQD pipe
+      operationId: receiveTransfers
+      security: []
+      description: |
+        Internal endpoint for SQD pipe to push Transfer events.
+        Authenticated via X-Webhook-Secret header.
+        Triggers invalidation/reactivation logic.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TransferEventsRequest"
+      responses:
+        "200":
+          description: Events received
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransferEventsResponse"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT token returned by POST /auth/siwe
+    PartnerAuth:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: "Bearer <partner_secret_key> (sk_live_xxx or sk_test_xxx)"
+
+  parameters:
+    AttestationUID:
+      name: attestationUID
+      in: path
+      required: true
+      description: EAS attestation UID
+      schema:
+        type: string
+        example: "0xabc123def456..."
+  responses:
+    ErrorResponse:
+      description: Error response
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+
+  schemas:
+    # ─── Primitives ────────────────────────────────
+
+    Address:
+      type: string
+      description: Ethereum wallet address
+      example: "0x1234567890abcdef1234567890abcdef12345678"
+
+    DateTime:
+      type: string
+      format: date-time
+      example: "2026-03-31T12:01:00Z"
+
+    ClaimStatus:
+      type: string
+      enum:
+        [ACTIVE, REVOKED, EXPIRED, PENDING_REACTIVATION, SUPERSEDED, CANCELLED]
+
+    # ─── Error ─────────────────────────────────────
+
+    ErrorObject:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          example: INSUFFICIENT_BALANCE
+        message:
+          type: string
+          example: Balance 50.0 is below minimum 100.0 required for this perk.
+        details:
+          type: object
+          additionalProperties: true
+
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          $ref: "#/components/schemas/ErrorObject"
+
+    # ─── Auth ──────────────────────────────────────
+
+    SiweRequest:
+      type: object
+      required: [message, signature]
+      properties:
+        message:
+          type: string
+          description: SIWE message that was signed
+          example: "xperx.example.com wants you to sign in with your Ethereum account..."
+        signature:
+          type: string
+          description: Wallet signature of the SIWE message
+          example: "0xabc123..."
+
+    SiweResponse:
+      type: object
+      required: [token, userId]
+      properties:
+        token:
+          type: string
+          description: JWT access token
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+        userId:
+          type: string
+          example: usr_01HQXABCDEF123456789
+
+    PartnerAuthRequest:
+      type: object
+      required: [apiKey]
+      properties:
+        apiKey:
+          type: string
+          description: Partner secret API key
+          example: sk_live_abc123def456
+
+    PartnerAuthResponse:
+      type: object
+      required: [token, partnerId]
+      properties:
+        token:
+          type: string
+          description: JWT access token
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+        partnerId:
+          type: string
+          example: prt_01HQXABCDEF123456789
+
+    # ─── Perks ─────────────────────────────────────
+
+    Perk:
+      type: object
+      required:
+        - id
+        - partnerId
+        - tokenAddress
+        - tokenSymbol
+        - chain
+        - minBalance
+        - minHoldDays
+        - name
+        - benefitType
+        - isActive
+      properties:
+        id:
+          type: string
+          example: prk_netflix_premium
+        partnerId:
+          type: string
+          example: prt_01HQXABCDEF123456789
+        tokenAddress:
+          type: string
+          example: "0xabc1234567890abcdef1234567890abcdef1234"
+        tokenSymbol:
+          type: string
+          example: TSLAx
+        chain:
+          type: integer
+          example: 763373
+          description: Chain ID (763373 = INK Sepolia)
+        minBalance:
+          type: number
+          example: 100
+          description: Minimum token balance required (in token units)
+        minHoldDays:
+          type: integer
+          example: 7
+          description: Minimum holding period in days
+        onChainPerkId:
+          type: integer
+          example: 1
+          description: Perk ID used in smart contract
+        name:
+          type: string
+          example: Netflix Premium Free
+        description:
+          type: string
+          nullable: true
+          example: Hold 100 TSLAx for 7 days to unlock Netflix Premium.
+        benefitType:
+          type: string
+          example: subscription
+          description: '"subscription", "discount", "access", "product"'
+        benefitValue:
+          type: string
+          nullable: true
+          example: "100%"
+        maxRedemptions:
+          type: integer
+          nullable: true
+          description: Max claims allowed (null = unlimited)
+        cooldownDays:
+          type: integer
+          example: 0
+          description: Days between re-claims
+        isActive:
+          type: boolean
+          example: true
+
+    PerkListResponse:
+      type: object
+      required: [perks]
+      properties:
+        perks:
+          type: array
+          items:
+            $ref: "#/components/schemas/Perk"
+
+    EligiblePerk:
+      type: object
+      required: [perk, currentBalance, eligible, meetsHoldingPeriod]
+      properties:
+        perk:
+          $ref: "#/components/schemas/Perk"
+        currentBalance:
+          type: number
+          example: 150.5
+        eligible:
+          type: boolean
+          example: true
+          description: Whether currentBalance >= perk.minBalance
+        meetsHoldingPeriod:
+          type: boolean
+          example: true
+
+    EligiblePerkListResponse:
+      type: object
+      required: [eligible]
+      properties:
+        eligible:
+          type: array
+          items:
+            $ref: "#/components/schemas/EligiblePerk"
+
+    # ─── Claims ────────────────────────────────────
+
+    ClaimRequest:
+      type: object
+      required: [perkId, walletAddress, chain]
+      properties:
+        perkId:
+          type: string
+          example: prk_netflix_premium
+        walletAddress:
+          $ref: "#/components/schemas/Address"
+        chain:
+          type: integer
+          example: 763373
+
+    ClaimResponse:
+      type: object
+      required: [claimId, attestationUID, txHash]
+      properties:
+        claimId:
+          type: string
+          example: clm_01HQXABCDEF123456789
+        attestationUID:
+          type: string
+          example: "0xabc123def456..."
+        txHash:
+          type: string
+          example: "0xdef789..."
+
+    Claim:
+      type: object
+      required:
+        - id
+        - userId
+        - perkId
+        - walletAddress
+        - chain
+        - tokenAddress
+        - attestationUID
+        - txHash
+        - status
+        - balanceAtClaim
+        - claimedAt
+      properties:
+        id:
+          type: string
+          example: clm_01HQXABCDEF123456789
+        userId:
+          type: string
+        perkId:
+          type: string
+        walletAddress:
+          $ref: "#/components/schemas/Address"
+        chain:
+          type: integer
+        tokenAddress:
+          type: string
+        attestationUID:
+          type: string
+        txHash:
+          type: string
+        status:
+          $ref: "#/components/schemas/ClaimStatus"
+        balanceAtClaim:
+          type: number
+          example: 150.5
+        balanceAtRevocation:
+          type: number
+          nullable: true
+        claimedAt:
+          $ref: "#/components/schemas/DateTime"
+        revokedAt:
+          $ref: "#/components/schemas/DateTime"
+        revokedReason:
+          type: string
+          nullable: true
+          description: '"balance_below_threshold", "admin", "expired"'
+        previousClaimId:
+          type: string
+          nullable: true
+
+    ClaimListResponse:
+      type: object
+      required: [claims]
+      properties:
+        claims:
+          type: array
+          items:
+            $ref: "#/components/schemas/Claim"
+
+    # ─── Verification ──────────────────────────────
+
+    VerificationResult:
+      type: object
+      required:
+        - valid
+        - currentBalance
+        - requiredBalance
+        - tokenSymbol
+        - walletAddress
+        - status
+      properties:
+        valid:
+          type: boolean
+          example: true
+        currentBalance:
+          type: number
+          example: 150.5
+        requiredBalance:
+          type: number
+          example: 100
+        tokenSymbol:
+          type: string
+          example: TSLAx
+        walletAddress:
+          $ref: "#/components/schemas/Address"
+        status:
+          type: string
+          enum: [active, revoked, expired, insufficient_balance]
+
+    # ─── Partners ──────────────────────────────────
+
+    RegisterPartnerRequest:
+      type: object
+      required: [companyName, email]
+      properties:
+        companyName:
+          type: string
+          example: Netflix
+        email:
+          type: string
+          format: email
+          example: perks@netflix.com
+        websiteUrl:
+          type: string
+          nullable: true
+          example: https://netflix.com
+
+    RegisterPartnerResponse:
+      type: object
+      required: [partnerId, publishableKey, secretKey]
+      properties:
+        partnerId:
+          type: string
+          example: prt_01HQXABCDEF123456789
+        publishableKey:
+          type: string
+          example: pk_live_abc123
+          description: Public key (safe for frontend)
+        secretKey:
+          type: string
+          example: sk_live_xyz789
+          description: Secret key (shown once, hash stored)
+
+    CreatePartnerPerkRequest:
+      type: object
+      required:
+        [
+          tokenAddress,
+          tokenSymbol,
+          chain,
+          minBalance,
+          minHoldDays,
+          name,
+          benefitType,
+        ]
+      properties:
+        tokenAddress:
+          type: string
+          example: "0xabc1234567890abcdef1234567890abcdef1234"
+        tokenSymbol:
+          type: string
+          example: TSLAx
+        chain:
+          type: integer
+          example: 763373
+        minBalance:
+          type: number
+          example: 100
+        minHoldDays:
+          type: integer
+          example: 7
+        name:
+          type: string
+          example: Netflix Premium Free
+        description:
+          type: string
+          nullable: true
+        benefitType:
+          type: string
+          example: subscription
+        benefitValue:
+          type: string
+          nullable: true
+          example: "100%"
+
+    CreatePartnerPerkResponse:
+      type: object
+      required: [perkId, onChainPerkId]
+      properties:
+        perkId:
+          type: string
+          example: prk_netflix_premium
+        onChainPerkId:
+          type: integer
+          example: 1
+
+    RegisterWebhookRequest:
+      type: object
+      required: [url]
+      properties:
+        url:
+          type: string
+          format: uri
+          example: https://api.netflix.com/webhooks/xperx
+
+    RegisterWebhookResponse:
+      type: object
+      required: [webhookSecret]
+      properties:
+        webhookSecret:
+          type: string
+          description: HMAC-SHA256 signing secret for verifying webhook payloads
+          example: whsec_abc123def456
+
+    PerkWebhookEventType:
+      type: string
+      enum: [perk.activated, perk.revoked, perk.reactivated]
+
+    PerkWebhookPerk:
+      type: object
+      required:
+        [
+          id,
+          partnerId,
+          name,
+          benefitType,
+          tokenSymbol,
+          tokenAddress,
+          chain,
+          minBalance,
+          minHoldDays,
+          onChainPerkId,
+        ]
+      properties:
+        id:
+          type: string
+        partnerId:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+          nullable: true
+        benefitType:
+          type: string
+        benefitValue:
+          type: string
+          nullable: true
+        tokenSymbol:
+          type: string
+        tokenAddress:
+          type: string
+        chain:
+          type: integer
+        minBalance:
+          type: number
+        minHoldDays:
+          type: integer
+        onChainPerkId:
+          type: integer
+
+    PerkWebhookSubject:
+      type: object
+      required: [userId, walletAddress]
+      properties:
+        userId:
+          type: string
+        walletAddress:
+          $ref: "#/components/schemas/Address"
+
+    PerkWebhookClaim:
+      type: object
+      required: [id, attestationUid, previousClaimId]
+      properties:
+        id:
+          type: string
+        attestationUid:
+          type: string
+        previousClaimId:
+          type: string
+          nullable: true
+
+    PerkWebhookEntitlement:
+      type: object
+      required: [status, reason]
+      properties:
+        status:
+          type: string
+          enum: [active, inactive]
+        reason:
+          type: string
+          enum: [claimed, balance_below_threshold, reactivated]
+
+    PerkWebhookBalance:
+      type: object
+      required: [current, required, previous]
+      properties:
+        current:
+          type: number
+        required:
+          type: number
+        previous:
+          type: number
+          nullable: true
+
+    PerkWebhookTransaction:
+      type: object
+      required: [claimTxHash, transferTxHash]
+      properties:
+        claimTxHash:
+          type: string
+          nullable: true
+        transferTxHash:
+          type: string
+          nullable: true
+
+    PerkWebhookTimestamps:
+      type: object
+      required:
+        [claimedAt, revokedAt, reactivatedAt, reactivationEligibleAt]
+      properties:
+        claimedAt:
+          type: string
+          format: date-time
+          nullable: true
+        revokedAt:
+          type: string
+          format: date-time
+          nullable: true
+        reactivatedAt:
+          type: string
+          format: date-time
+          nullable: true
+        reactivationEligibleAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    PerkWebhookData:
+      type: object
+      required:
+        [perk, subject, claim, entitlement, balance, transaction, timestamps]
+      properties:
+        perk:
+          $ref: "#/components/schemas/PerkWebhookPerk"
+        subject:
+          $ref: "#/components/schemas/PerkWebhookSubject"
+        claim:
+          $ref: "#/components/schemas/PerkWebhookClaim"
+        entitlement:
+          $ref: "#/components/schemas/PerkWebhookEntitlement"
+        balance:
+          $ref: "#/components/schemas/PerkWebhookBalance"
+        transaction:
+          $ref: "#/components/schemas/PerkWebhookTransaction"
+        timestamps:
+          $ref: "#/components/schemas/PerkWebhookTimestamps"
+
+    PerkWebhookEnvelope:
+      type: object
+      required: [id, type, apiVersion, createdAt, data]
+      properties:
+        id:
+          type: string
+          example: evt_yjsr5szs76evu5qth0mjj4bz
+        type:
+          $ref: "#/components/schemas/PerkWebhookEventType"
+        apiVersion:
+          type: string
+          example: "2026-03-31"
+        createdAt:
+          $ref: "#/components/schemas/DateTime"
+        data:
+          $ref: "#/components/schemas/PerkWebhookData"
+
+    # ─── Internal ──────────────────────────────────
+
+    TransferEvent:
+      type: object
+      required:
+        [
+          chain,
+          tokenAddress,
+          from,
+          to,
+          amount,
+          blockNumber,
+          transactionHash,
+          logIndex,
+          timestamp,
+        ]
+      properties:
+        chain:
+          type: string
+          example: ink-sepolia
+        tokenAddress:
+          type: string
+        from:
+          type: string
+        to:
+          type: string
+        amount:
+          type: string
+          description: Raw amount as string
+        blockNumber:
+          type: integer
+        transactionHash:
+          type: string
+        logIndex:
+          type: integer
+        timestamp:
+          type: integer
+
+    TransferEventsRequest:
+      type: object
+      required: [events]
+      properties:
+        events:
+          type: array
+          items:
+            $ref: "#/components/schemas/TransferEvent"
+
+    TransferEventsResponse:
+      type: object
+      required: [received]
+      properties:
+        received:
+          type: integer
+          example: 5
